@@ -106,9 +106,23 @@ class SocketImapClientIoTest extends TestCase
 			}
 
 			if (!empty($step['literal'])) {
-				// APPEND: acknowledge continuation, consume a line of body
+				// APPEND: acknowledge continuation, consume the exact literal
+				// octets ({N} on the command line) so a multi-line literal does
+				// not bleed into the next expected command.
 				fwrite($conn, "+ Ready for literal\r\n");
-				fgets($conn);
+				if (preg_match('/\{(\d+)\}/', $line, $lm)) {
+					$remaining = (int) $lm[1];
+					while ($remaining > 0) {
+						$chunk = fread($conn, $remaining);
+						if ($chunk === false || $chunk === '') {
+							exit(1);
+						}
+						$remaining -= strlen($chunk);
+					}
+					fgets($conn); // command-terminating CRLF after the literal
+				} else {
+					fgets($conn);
+				}
 			}
 
 			if (!empty($step['slow'])) {
