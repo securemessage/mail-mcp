@@ -178,6 +178,10 @@ class SendTools
 		// Fetch original message (full body needed for quoting)
 		$original = $imap->fetchMessage($uid, false);
 
+		if (empty($original->from) && empty($original->to) && empty($original->subject)) {
+			return ['error' => "Cannot determine reply recipients: original message (uid {$uid}) could not be parsed (empty From/To/Subject). It may use an unsupported MIME structure such as multipart/signed."];
+		}
+
 		$builder = new MessageBuilder();
 		$builder->setFrom($this->resolveFrom($config));
 

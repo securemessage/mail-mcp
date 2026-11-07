@@ -136,47 +136,82 @@ class SocketSmtpClient implements SmtpClientInterface
 	{
 		$this->requireAuth();
 
-		// MAIL FROM
-		$this->writeLine("MAIL FROM:<{$from}>");
-		$response = $this->readResponse();
-		if ($response['code'] !== 250) {
-			throw new \RuntimeException("MAIL FROM rejected: {$response['message']}");
+		$recipients = array_values(array_filter(array_map('trim', $recipients)));
+		if (empty($recipients)) {
+			throw new \RuntimeException('No valid recipients; refusing to start an SMTP transaction');
 		}
 
-		// RCPT TO for each recipient
-		foreach ($recipients as $recipient) {
-			$recipient = trim($recipient);
-			if (empty($recipient)) continue;
-
-			$this->writeLine("RCPT TO:<{$recipient}>");
+		try {
+			// MAIL FROM
+			$this->writeLine("MAIL FROM:<{$from}>");
 			$response = $this->readResponse();
-			if ($response['code'] !== 250 && $response['code'] !== 251) {
-				throw new \RuntimeException("RCPT TO <{$recipient}> rejected: {$response['message']}");
+			if ($response['code'] !== 250) {
+				throw new \RuntimeException("MAIL FROM rejected: {$response['message']}");
 			}
-		}
 
-		// DATA
-		$this->writeLine('DATA');
-		$response = $this->readResponse();
-		if ($response['code'] !== 354) {
-			throw new \RuntimeException("DATA command rejected: {$response['message']}");
-		}
-
-		// Send the message body, dot-stuffing lines that start with '.'
-		$lines = explode("\n", str_replace("\r\n", "\n", $rawMessage));
-		foreach ($lines as $line) {
-			$line = rtrim($line, "\r");
-			if (str_starts_with($line, '.')) {
-				$line = '.' . $line;
+			// RCPT TO for each recipient
+			foreach ($recipients as $recipient) {
+				$this->writeLine("RCPT TO:<{$recipient}>");
+				$response = $this->readResponse();
+				if ($response['code'] !== 250 && $response['code'] !== 251) {
+					throw new \RuntimeException("RCPT TO <{$recipient}> rejected: {$response['message']}");
+				}
 			}
-			$this->writeLine($line);
-		}
 
-		// End with <CRLF>.<CRLF>
-		$this->writeLine('.');
-		$response = $this->readResponse();
-		if ($response['code'] !== 250) {
-			throw new \RuntimeException("Message delivery failed: {$response['message']}");
+			// DATA
+			$this->writeLine('DATA');
+			$response = $this->readResponse();
+			if ($response['code'] !== 354) {
+				throw new \RuntimeException("DATA command rejected: {$response['message']}");
+			}
+
+			// Send the message body, dot-stuffing lines that start with '.'
+			$lines = explode("\n", str_replace("\r\n", "\n", $rawMessage));
+			foreach ($lines as $line) {
+				$line = rtrim($line, "\r");
+				if (str_starts_with($line, '.')) {
+					$line = '.' . $line;
+				}
+				$this->writeLine($line);
+			}
+
+			// End with <CRLF>.<CRLF>
+			$this->writeLine('.');
+			$response = $this->readResponse();
+			if ($response['code'] !== 250) {
+				throw new \RuntimeException("Message delivery failed: {$response['message']}");
+			}
+		} catch (\Throwable $e) {
+			// Abort the in-flight transaction so the cached session stays usable.
+			$this->resetTransaction();
+			throw $e;
+		}
+	}
+
+	/**
+	 * Issue RSET to abort a pending transaction; drops the connection if the
+	 * server itself is desynced. Never throws.
+	 */
+	private function resetTransaction(): void
+	{
+		try {
+			$this->writeLine('RSET');
+			$response = $this->readResponse();
+			if (($response['code'] ?? 0) !== 250) {
+				$this->forceDisconnect();
+			}
+		} catch (\Throwable $e) {
+			$this->forceDisconnect();
+		}
+	}
+
+	private function forceDisconnect(): void
+	{
+		if ($this->socket !== null) {
+			@fclose($this->socket);
+			$this->socket = null;
+			$this->authenticated = false;
+			$this->capabilities = [];
 		}
 	}
 
