@@ -33,6 +33,9 @@ class SocketSmtpClient implements SmtpClientInterface
 	/** @var bool Whether to verify SSL peer certificate */
 	private bool $verifySsl = true;
 
+	// True when the last wire op was a fully read response: safe to RSET.
+	private bool $synced = false;
+
 	/**
 	 * @param int  $timeout   Socket timeout in seconds
 	 * @param bool $verifySsl Verify SSL peer certificate (disable for self-signed)
@@ -182,8 +185,13 @@ class SocketSmtpClient implements SmtpClientInterface
 				throw new \RuntimeException("Message delivery failed: {$response['message']}");
 			}
 		} catch (\Throwable $e) {
-			// Abort the in-flight transaction so the cached session stays usable.
-			$this->resetTransaction();
+			// A fully read rejection leaves a known protocol state: RSET is safe.
+			// Any transport error leaves response sync unknown: drop the socket.
+			if ($this->synced) {
+				$this->resetTransaction();
+			} else {
+				$this->forceDisconnect();
+			}
 			throw $e;
 		}
 	}
@@ -351,6 +359,7 @@ class SocketSmtpClient implements SmtpClientInterface
 	private function writeLine(string $line): void
 	{
 		$this->requireConnection();
+		$this->synced = false;
 		$written = @fwrite($this->socket, $line . "\r\n");
 		if ($written === false) {
 			throw new \RuntimeException('Failed to write to SMTP socket');
@@ -364,6 +373,7 @@ class SocketSmtpClient implements SmtpClientInterface
 	 */
 	private function readResponse(): array
 	{
+		$this->synced = false;
 		$lines = [];
 		$code = 0;
 		$message = '';
@@ -400,6 +410,8 @@ class SocketSmtpClient implements SmtpClientInterface
 				$lines[] = $line;
 			}
 		}
+
+		$this->synced = true;
 
 		return [
 			'code' => $code,
