@@ -4,8 +4,13 @@ All notable changes to the SecureMessage Mail MCP Server are documented here.
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-02
+
 ### Changed
 - Re-vendored `EnchiladaCurl` and `EnchiladaHTTP` from Extras master (Extras#63): `curl_close()` calls dropped. The function is deprecated in PHP 8.5 and has had no effect since PHP 8.0; handles are freed when the last reference goes. Removes the per-request deprecation notices on stderr under PHP 8.5.
+
+### Fixed
+- SMTP session poisoning and empty-recipient sends (#38).
 
 ## [1.4.0] - 2026-10-22
 
